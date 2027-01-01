@@ -2,6 +2,7 @@ require 'active_support'
 require 'active_support/core_ext/array/wrap'
 require 'active_support/core_ext/hash/keys'
 require 'json'
+require 'json_tagged_logger/utf8'
 
 module JsonTaggedLogger
   class Formatter
@@ -14,7 +15,31 @@ module JsonTaggedLogger
     end
 
     def call(severity, time, _progname, message)
-      json_tags, text_tags = extract_tags
+      format_for_output(build_log(severity, time, message))
+    rescue JSON::JSONError
+      # JSON.parse accepts some values that JSON.generate rejects (e.g., 1e400,
+      # which becomes Infinity). Log whatever contains them as text instead.
+      format_for_output(build_log(severity, time, message, verify: true))
+    end
+
+    # ActiveSupport raises on tags that aren't valid in their encoding, so they
+    # have to be converted before it sees them.
+    def tagged(*tags)
+      super(*convert_tags(tags)) { yield self }
+    end
+
+    def push_tags(*tags)
+      super(*convert_tags(tags))
+    end
+
+    private
+
+    def convert_tags(tags)
+      tags.flatten.map { |t| Utf8.value(t) }
+    end
+
+    def build_log(severity, time, message, verify: false)
+      json_tags, text_tags = extract_tags(verify: verify)
 
       log = { level: severity, time: time }.merge(json_tags)
 
@@ -22,8 +47,8 @@ module JsonTaggedLogger
         log[:tags] = Array.wrap(log[:tags]) + text_tags
       end
 
-      message_text = to_utf8(message)
-      message_hash = parse_json_object(message_text)
+      message_text = Utf8.text(message)
+      message_hash = parse_json_object(message_text, verify: verify)
 
       if message_hash
         if log.has_key?(:tags) && message_hash.has_key?(:tags)
@@ -32,23 +57,21 @@ module JsonTaggedLogger
 
         log.merge!(message_hash)
       else
-        log[:msg] = message_text.strip
+        log[:msg] = without_injected_tags(message_text).strip
       end
 
-      format_for_output(log)
+      log
     end
-
-    private
 
     # Returns the merged contents of all JSON object tags, and a list of all
     # other tags as text.
-    def extract_tags
+    def extract_tags(verify:)
       json_tags = {}
       text_tags = []
 
       current_tags.each do |t|
-        tag_text = to_utf8(t)
-        tag_hash = parse_json_object(tag_text) if t.is_a?(String)
+        tag_text = Utf8.text(t)
+        tag_hash = parse_json_object(tag_text, verify: verify) if t.is_a?(String)
 
         if tag_hash
           json_tags.merge!(tag_hash)
@@ -66,36 +89,39 @@ module JsonTaggedLogger
     # Keys are symbolized so that they replace, rather than duplicate, existing
     # keys in the log document. Nulls are dropped so they don't replace
     # existing values.
-    def parse_json_object(text)
+    def parse_json_object(text, verify:)
       parsed = JSON.parse(text)
-      parsed.symbolize_keys.compact if parsed.is_a?(Hash)
-    rescue JSON::ParserError
+      return unless parsed.is_a?(Hash)
+
+      generate(parsed) if verify
+      parsed.symbolize_keys.compact
+    rescue JSON::JSONError
       nil
     end
 
-    # JSON must be UTF-8, and a logger shouldn't raise because of a stray byte.
-    def to_utf8(object)
-      text = object.to_s
+    # When logging an unhandled exception, ActionDispatch::DebugExceptions joins
+    # the lines of its report with "\n#{formatter.tags_text}". The tags are
+    # already in the log document, so remove them from the message. Anything
+    # else that looks like a tag is part of the message and is left alone.
+    def without_injected_tags(text)
+      return text if current_tags.empty? || !text.include?("\n[")
 
-      if text.encoding == Encoding::BINARY
-        text.dup.force_encoding(Encoding::UTF_8).scrub
-      elsif text.encoding == Encoding::UTF_8
-        text.scrub
-      else
-        text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-      end
+      injected_tags = current_tags.map { |t| "[#{Utf8.text(t)}] " }.join
+      text.gsub("\n#{injected_tags}", "\n")
     end
 
     def format_for_output(log_hash)
-      compacted_log = log_hash.compact
+      generate(log_hash.compact) + "\n"
+    end
 
-      output_json = if pretty_print
-                      JSON.pretty_generate(compacted_log)
-                    else
-                      JSON.generate(compacted_log)
-                    end
-
-      output_json + "\n"
+    # Combining tags can nest values deeper than JSON.parse allowed, so don't
+    # enforce a limit here.
+    def generate(hash)
+      if pretty_print
+        JSON.pretty_generate(hash, max_nesting: 0)
+      else
+        JSON.generate(hash, max_nesting: 0)
+      end
     end
   end
 end

@@ -89,4 +89,15 @@ class TagFromSessionTest < Minitest::Test
       assert_equal expected_json, output
     end
   end
+
+  def test_invalid_bytes_in_nested_session_values_are_replaced
+    generated_proc = JsonTaggedLogger::TagFromSession.get(:user)
+    user = { "names" => ["caf\xE9".b], "id" => 1 }
+
+    JsonTaggedLogger::TagFromSession.stub(:get_values_from_session, [user]) do
+      output = JSON.parse(generated_proc.call(@mock_request))
+
+      assert_equal({ "user" => { "names" => ["caf\uFFFD"], "id" => 1 } }, output)
+    end
+  end
 end

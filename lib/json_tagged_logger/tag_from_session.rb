@@ -1,4 +1,5 @@
 require 'action_dispatch'
+require 'json_tagged_logger/utf8'
 
 module JsonTaggedLogger
   module TagFromSession
@@ -8,7 +9,7 @@ module JsonTaggedLogger
 
       lambda do |request|
         values = get_values_from_session(request, session_keys)
-        labels.zip(values).to_h.compact.to_json
+        Utf8.value(labels.zip(values).to_h.compact).to_json
       end
     end
 
