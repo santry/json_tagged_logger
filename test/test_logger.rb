@@ -2,6 +2,7 @@ require 'minitest/autorun'
 
 require 'json_tagged_logger'
 require 'logger'
+require 'pp' # adds an unrelated pretty_print method to every object
 require 'stringio'
 
 class LoggerTest < Minitest::Test
