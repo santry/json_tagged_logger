@@ -1,4 +1,5 @@
 require 'active_support'
+require 'json_tagged_logger/local_tag_storage'
 
 module JsonTaggedLogger
   module Logger
@@ -16,6 +17,7 @@ module JsonTaggedLogger
       else
         pretty_print = formatter.is_a?(JsonTaggedLogger::Formatter) && formatter.pretty_print
         logger = JsonTaggedLogger::Logger.new(self, pretty_print: pretty_print)
+        logger.formatter.extend(LocalTagStorage)
         logger.push_tags(*formatter.current_tags, *tags)
         logger
       end
