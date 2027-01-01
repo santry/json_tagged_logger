@@ -1,4 +1,5 @@
 require 'active_support'
+require 'active_support/core_ext/array/wrap'
 require 'active_support/core_ext/hash/keys'
 require 'json'
 
@@ -13,36 +14,25 @@ module JsonTaggedLogger
     end
 
     def call(severity, time, _progname, message)
-      log = {
-        level: severity,
-        time: time
-      }
-
       json_tags, text_tags = extract_tags
 
-      json_tags.each { |t| log.merge!(t) }
+      log = { level: severity, time: time }.merge(json_tags)
 
-      if text_tags.present?
-        log[:tags] = text_tags.to_a
+      if text_tags.any?
+        log[:tags] = Array.wrap(log[:tags]) + text_tags
       end
 
-      bare_message = message_without_tags(message.to_s)
+      message_text = to_utf8(message)
+      message_hash = parse_json_object(message_text)
 
-      begin
-        parsed_message = JSON.parse(bare_message)
-      rescue JSON::ParserError
-        parsed_message = bare_message
-      ensure
-        if parsed_message.is_a?(Hash)
-          parsed_message.symbolize_keys!
-          if log.has_key?(:tags) && parsed_message.has_key?(:tags)
-            parsed_message[:tags] = parsed_message[:tags] + log[:tags]
-          end
-
-          log.merge!(parsed_message)
-        else
-          log.merge!(msg: parsed_message.to_s.strip)
+      if message_hash
+        if log.has_key?(:tags) && message_hash.has_key?(:tags)
+          message_hash[:tags] = Array.wrap(message_hash[:tags]) + Array.wrap(log[:tags])
         end
+
+        log.merge!(message_hash)
+      else
+        log[:msg] = message_text.strip
       end
 
       format_for_output(log)
@@ -50,34 +40,49 @@ module JsonTaggedLogger
 
     private
 
+    # Returns the merged contents of all JSON object tags, and a list of all
+    # other tags as text.
     def extract_tags
-      json_tags = Set[]
-      text_tags = Set[]
+      json_tags = {}
+      text_tags = []
 
       current_tags.each do |t|
-        begin
-          tag = JSON.parse(t)
-        rescue JSON::ParserError
-          tag = t
-        rescue TypeError
-          tag = t.to_s
-        ensure
-          if tag.is_a?(Hash)
-            json_tags << tag
-          else
-            text_tags << tag
-          end
+        tag_text = to_utf8(t)
+        tag_hash = parse_json_object(tag_text) if t.is_a?(String)
+
+        if tag_hash
+          json_tags.merge!(tag_hash)
+        else
+          text_tags << tag_text
         end
       end
 
-      [json_tags, text_tags]
+      [json_tags, text_tags.uniq]
     end
 
-    def message_without_tags(message)
-      if tags_text.present?
-        message.gsub(tags_text.strip, '')
+    # Returns nil for anything other than a JSON object, so that text that
+    # happens to be valid JSON (e.g., "1.10") is logged as it was written.
+    #
+    # Keys are symbolized so that they replace, rather than duplicate, existing
+    # keys in the log document. Nulls are dropped so they don't replace
+    # existing values.
+    def parse_json_object(text)
+      parsed = JSON.parse(text)
+      parsed.symbolize_keys.compact if parsed.is_a?(Hash)
+    rescue JSON::ParserError
+      nil
+    end
+
+    # JSON must be UTF-8, and a logger shouldn't raise because of a stray byte.
+    def to_utf8(object)
+      text = object.to_s
+
+      if text.encoding == Encoding::BINARY
+        text.dup.force_encoding(Encoding::UTF_8).scrub
+      elsif text.encoding == Encoding::UTF_8
+        text.scrub
       else
-        message
+        text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
       end
     end
 

@@ -201,4 +201,109 @@ class FormatterTest < Minitest::Test
 
     assert_equal expected_output, @output.string
   end
+
+  def test_message_value_wins_when_json_tag_has_the_same_key
+    @logger.tagged({ path: "/tag", other: "kept" }.to_json).info({ path: "/message" }.to_json)
+
+    assert_equal 1, @output.string.scan('"path"').size
+
+    results = JSON.parse(@output.string)
+    assert_equal "/message", results["path"]
+    assert_equal "kept", results["other"]
+  end
+
+  def test_null_message_value_does_not_discard_tag_value
+    @logger.tagged({ path: "/tag" }.to_json).info({ path: nil }.to_json)
+
+    assert_equal "/tag", JSON.parse(@output.string)["path"]
+  end
+
+  def test_json_tag_can_override_level
+    @logger.tagged({ level: "custom" }.to_json).info("hello")
+
+    assert_equal 1, @output.string.scan('"level"').size
+    assert_equal "custom", JSON.parse(@output.string)["level"]
+  end
+
+  def test_null_in_json_tag_does_not_discard_level
+    @logger.tagged({ level: nil }.to_json).info("hello")
+
+    assert_equal "INFO", JSON.parse(@output.string)["level"]
+  end
+
+  def test_json_tag_with_tags_key_is_combined_with_plain_tags
+    @logger.tagged({ tags: ["tag1"] }.to_json, "tag2").info("hello")
+
+    assert_equal 1, @output.string.scan('"tags"').size
+    assert_equal ["tag1", "tag2"], JSON.parse(@output.string)["tags"]
+  end
+
+  def test_non_array_tags_in_json_message_are_combined_with_plain_tags
+    @logger.tagged("tag2").info({ tags: "tag1" }.to_json)
+
+    assert_equal ["tag1", "tag2"], JSON.parse(@output.string)["tags"]
+  end
+
+  def test_null_tags_in_json_message_keep_plain_tags
+    @logger.tagged("tag1").info({ tags: nil }.to_json)
+
+    assert_equal ["tag1"], JSON.parse(@output.string)["tags"]
+  end
+
+  def test_invalid_utf8_in_message_is_replaced
+    @logger.info("bad \xff byte")
+
+    assert_equal "bad \uFFFD byte", JSON.parse(@output.string)["msg"]
+  end
+
+  def test_binary_message_is_converted_to_utf8
+    @logger.info("caf\u00e9 \xff".b)
+
+    assert_equal "caf\u00e9 \uFFFD", JSON.parse(@output.string)["msg"]
+  end
+
+  def test_message_in_another_encoding_is_converted_to_utf8
+    @logger.info("caf\u00e9".encode("ISO-8859-1"))
+
+    assert_equal "caf\u00e9", JSON.parse(@output.string)["msg"]
+  end
+
+  def test_binary_tags_are_converted_to_utf8
+    @logger.tagged("bad \xff".b, "{\"key1\":\"bad \xff\"}".b).info("hello")
+
+    results = JSON.parse(@output.string)
+    assert_equal ["bad \uFFFD"], results["tags"]
+    assert_equal "bad \uFFFD", results["key1"]
+  end
+
+  def test_message_text_resembling_a_tag_is_kept
+    @logger.tagged("T").info("array[T] stays")
+
+    assert_equal "array[T] stays", JSON.parse(@output.string)["msg"]
+  end
+
+  def test_json_message_containing_text_resembling_a_tag_is_kept
+    @logger.tagged("1").info('{"key1":[1]}')
+
+    assert_equal [1], JSON.parse(@output.string)["key1"]
+  end
+
+  def test_tags_are_not_repeated_in_message_when_wrapped_by_active_support
+    logger = ActiveSupport::TaggedLogging.new(@logger)
+    logger.tagged("tag1") { logger.info("hello") }
+
+    results = JSON.parse(@output.string)
+    assert_equal "hello", results["msg"]
+    assert_equal ["tag1"], results["tags"]
+  end
+
+  ['1.10', '1e5', 'null', 'true', '"quoted"', '[1,2]'].each do |text|
+    define_method("test_non_object_json_#{text}_is_logged_as_written") do
+      @logger.tagged(text).info(text)
+
+      results = JSON.parse(@output.string)
+      assert_equal text, results["msg"]
+      assert_equal [text], results["tags"]
+    end
+  end
 end

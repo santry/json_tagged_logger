@@ -22,4 +22,12 @@ class LoggerTest < Minitest::Test
     @logger = JsonTaggedLogger::Logger.new(::Logger.new(@output), pretty_print: true)
     assert @logger.formatter.pretty_print
   end
+
+  def test_tagged_without_block_keeps_pretty_print
+    @logger = JsonTaggedLogger::Logger.new(::Logger.new(@output), pretty_print: true)
+    tagged_logger = @logger.tagged("tag1").tagged("tag2")
+
+    assert tagged_logger.formatter.pretty_print
+    assert_equal ["tag1", "tag2"], tagged_logger.formatter.current_tags
+  end
 end
