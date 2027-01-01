@@ -35,13 +35,15 @@ module JsonTaggedLogger
     private
 
     def convert_tags(tags)
-      tags.flatten.map { |t| Utf8.value(t) }
+      tags.flatten.map { |t| t.is_a?(String) ? Utf8.text(t) : t }
     end
 
     def build_log(severity, time, message, verify: false)
       json_tags, text_tags = extract_tags(verify: verify)
 
-      log = { level: severity, time: time }.merge(json_tags)
+      # Use strings so the output doesn't depend on how the JSON library in use
+      # (e.g., Oj in place of the json gem) formats times.
+      log = { level: severity, time: time.to_s }.merge(json_tags)
 
       if text_tags.any?
         log[:tags] = Array.wrap(log[:tags]) + text_tags
@@ -101,7 +103,8 @@ module JsonTaggedLogger
 
     # When logging an unhandled exception, ActionDispatch::DebugExceptions joins
     # the lines of its report with "\n#{formatter.tags_text}". The tags are
-    # already in the log document, so remove them from the message. Anything
+    # already in the log document, so remove them from the message. Only the
+    # full list of tags at the start of a continuation line is removed. Anything
     # else that looks like a tag is part of the message and is left alone.
     def without_injected_tags(text)
       return text if current_tags.empty? || !text.include?("\n[")

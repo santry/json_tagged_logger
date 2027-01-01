@@ -34,6 +34,16 @@ class RailsExceptionLoggingTest < Minitest::Test
     end
   end
 
+  # With a single tag, text in the message can match the full list of tags
+  def test_message_text_resembling_the_only_tag_is_kept
+    @logger.tagged("tag1") { log_exception("array[tag1] kaboom") }
+
+    report = @output.string.lines.map { |l| JSON.parse(l)["msg"] }.join("\n")
+
+    assert_includes report, "RuntimeError (array[tag1] kaboom):"
+    refute_includes report, "[tag1] /"
+  end
+
   private
 
   def log_exception(message)

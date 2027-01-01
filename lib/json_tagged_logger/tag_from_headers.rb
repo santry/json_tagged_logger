@@ -8,7 +8,7 @@ module JsonTaggedLogger
 
       lambda do |request|
         values = header_keys.map { |hk| request.headers[hk] }
-        Utf8.value(labels.zip(values).to_h.compact).to_json
+        Utf8.to_json(labels.zip(values).to_h.compact)
       end
     end
   end

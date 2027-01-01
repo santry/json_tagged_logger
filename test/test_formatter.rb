@@ -1,4 +1,5 @@
 require 'minitest/autorun'
+require 'minitest/mock'
 
 require 'json'
 require 'json_tagged_logger'
@@ -359,5 +360,39 @@ class FormatterTest < Minitest::Test
     @logger.tagged("tag1").info(%({"tags":#{tags}}))
 
     assert_equal "tag1", JSON.parse(@output.string, max_nesting: 0)["tags"].last
+  end
+
+  # Other JSON libraries can replace JSON.generate, and they don't all format
+  # times the same way.
+  def test_time_is_formatted_before_generating_json
+    time = Time.now
+    document = nil
+    generate = ->(hash, *_options) { document = hash; "{}" }
+
+    JSON.stub(:generate, generate) do
+      @logger.formatter.call("INFO", time, nil, "hello")
+    end
+
+    assert_equal time.to_s, document[:time]
+  end
+
+  def test_repeated_plain_tags_are_logged_once
+    @logger.tagged("tag1", "tag2", "tag1").info("hello")
+
+    assert_equal ["tag1", "tag2"], JSON.parse(@output.string)["tags"]
+  end
+
+  def test_non_string_tag_is_not_parsed_as_json
+    @logger.tagged(:'{"key1":1}').info("hello")
+
+    results = JSON.parse(@output.string)
+    assert_equal ['{"key1":1}'], results["tags"]
+    refute results.has_key?("key1")
+  end
+
+  def test_invalid_utf8_in_nested_list_of_tags_is_replaced
+    @logger.tagged(["tag1", ["bad \xff"]]).info("hello")
+
+    assert_equal ["tag1", "bad \uFFFD"], JSON.parse(@output.string)["tags"]
   end
 end
