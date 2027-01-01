@@ -9,7 +9,7 @@ module JsonTaggedLogger
 
       lambda do |request|
         values = get_values_from_session(request, session_keys)
-        Utf8.value(labels.zip(values).to_h.compact).to_json
+        Utf8.to_json(labels.zip(values).to_h.compact)
       end
     end
 
