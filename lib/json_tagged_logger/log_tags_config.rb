@@ -1,4 +1,5 @@
 require 'action_dispatch'
+require 'json_tagged_logger/utf8'
 
 module JsonTaggedLogger
   class LogTagsConfig
@@ -9,7 +10,7 @@ module JsonTaggedLogger
         elsif tag.is_a?(Proc) && tag.arity == 1
           tag
         elsif tag.is_a?(Symbol) && ActionDispatch::Request.method_defined?(tag)
-          -> (request) { { tag => request.send(tag) }.to_json }
+          -> (request) { { tag => Utf8.value(request.send(tag)) }.to_json }
         else
           raise ArgumentError, "Only strings, symbols that ActionDispatch::Request responds to or single-argument Procs allowed. You provided '#{tag.inspect}'."
         end

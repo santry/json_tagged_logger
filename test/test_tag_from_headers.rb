@@ -178,4 +178,12 @@ class TagFromHeadersTest < Minitest::Test
 
     assert_equal expected_json, output
   end
+
+  def test_invalid_bytes_in_header_are_replaced
+    generated_proc = JsonTaggedLogger::TagFromHeaders.get(name: "X-Name")
+
+    @mock_request.expect :headers, { "X-Name" => "caf\xE9".b }
+
+    assert_equal({ "name" => "caf\uFFFD" }, JSON.parse(generated_proc.call(@mock_request)))
+  end
 end

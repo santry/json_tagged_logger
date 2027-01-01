@@ -84,4 +84,12 @@ class LogTagsConfigTest < Minitest::Test
     assert_raises(ArgumentError) { JsonTaggedLogger::LogTagsConfig.generate(-> { "0 arity" }) }
     assert_raises(ArgumentError) { JsonTaggedLogger::LogTagsConfig.generate(-> (a, b) { "arity > 1" }) }
   end
+
+  def test_invalid_bytes_in_request_value_are_replaced
+    config = JsonTaggedLogger::LogTagsConfig.generate(:request_id)
+
+    @mock_request.expect :request_id, "caf\xE9".b
+
+    assert_equal({ "request_id" => "caf\uFFFD" }, JSON.parse(config[0].call(@mock_request)))
+  end
 end

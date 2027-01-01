@@ -306,4 +306,58 @@ class FormatterTest < Minitest::Test
       assert_equal [text], results["tags"]
     end
   end
+
+  def test_invalid_utf8_tags_are_replaced_without_a_block
+    @logger.tagged("bad \xff").info("hello")
+
+    assert_equal ["bad \uFFFD"], JSON.parse(@output.string)["tags"]
+  end
+
+  def test_invalid_utf8_tags_are_replaced_with_a_block
+    @logger.tagged("bad \xff") { @logger.info("hello") }
+    @logger.info("outside")
+
+    inside, outside = @output.string.lines.map { |l| JSON.parse(l) }
+    assert_equal ["bad \uFFFD"], inside["tags"]
+    refute outside.has_key?("tags")
+  end
+
+  def test_message_in_encoding_without_a_converter
+    @logger.info("abc \xff".dup.force_encoding("Emacs-Mule"))
+
+    assert_equal "abc \uFFFD", JSON.parse(@output.string)["msg"]
+  end
+
+  def test_json_message_that_cannot_be_regenerated_is_logged_as_text
+    message = '{"key2":1e400}'
+    @logger.tagged({ key1: "val1" }.to_json, "tag1").info(message)
+
+    results = JSON.parse(@output.string)
+    assert_equal message, results["msg"]
+    assert_equal "val1", results["key1"]
+    assert_equal ["tag1"], results["tags"]
+  end
+
+  def test_json_tag_that_cannot_be_regenerated_is_logged_as_text
+    tag = '{"key1":1e400}'
+    @logger.tagged(tag, { key2: "val2" }.to_json).info({ key3: "val3" }.to_json)
+
+    results = JSON.parse(@output.string)
+    assert_equal [tag], results["tags"]
+    assert_equal "val2", results["key2"]
+    assert_equal "val3", results["key3"]
+  end
+
+  def test_unpaired_surrogate_in_json_message
+    @logger.info('{"key1":"\udfff"}')
+
+    assert_equal "INFO", JSON.parse(@output.string)["level"]
+  end
+
+  def test_deeply_nested_tags_in_json_message
+    tags = '{"a":' * 99 + "1" + "}" * 99
+    @logger.tagged("tag1").info(%({"tags":#{tags}}))
+
+    assert_equal "tag1", JSON.parse(@output.string, max_nesting: 0)["tags"].last
+  end
 end

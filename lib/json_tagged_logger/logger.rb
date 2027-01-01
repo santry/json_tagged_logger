@@ -14,7 +14,8 @@ module JsonTaggedLogger
       if block_given?
         formatter.tagged(*tags) { yield self }
       else
-        logger = JsonTaggedLogger::Logger.new(self, pretty_print: formatter.pretty_print)
+        pretty_print = formatter.respond_to?(:pretty_print) && formatter.pretty_print
+        logger = JsonTaggedLogger::Logger.new(self, pretty_print: pretty_print)
         logger.push_tags(*formatter.current_tags, *tags)
         logger
       end
